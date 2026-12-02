@@ -1,0 +1,44 @@
+name: Track THE FINALS
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"   # every 10 minutes (UTC); GitHub may start runs a few minutes late
+  workflow_dispatch:          # adds a "Run workflow" button for manual runs
+
+# Never run two copies at once, so a match can't be counted twice
+concurrency:
+  group: tracker
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  actions: write   # only used by the keep-alive step below
+
+jobs:
+  track:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Download the code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Update Notion
+        env:
+          NOTION_TOKEN: ${{ secrets.NOTION_TOKEN }}
+        run: python tracker.py
+
+      # GitHub pauses scheduled workflows in public repos after 60 days without
+      # repo activity. Re-enabling the workflow once a day keeps it alive.
+      - name: Keep the schedule alive
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(date -u +%H)" = "00" ]; then
+            gh api -X PUT "repos/${{ github.repository }}/actions/workflows/track.yml/enable" && echo "Keep-alive sent."
+          fi
