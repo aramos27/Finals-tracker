@@ -86,12 +86,24 @@ class Notion:
             "properties": properties,
         })
 
-    def first_callout(self, page_id):
-        data = self.call("GET", f"/blocks/{page_id}/children?page_size=50")
-        for block in data["results"]:
-            if block["type"] == "callout":
-                return block
-        return None
+    def children(self, block_id):
+        return self.call("GET", f"/blocks/{block_id}/children?page_size=100")["results"]
+
+    def summary_blocks(self, page_id):
+        """Return (header callout, [stat card callouts]).
+
+        The header is the first callout on the page. The cards are the first
+        callout in each column of the first column row on the page."""
+        header, cards = None, []
+        for block in self.children(page_id):
+            if block["type"] == "callout" and header is None:
+                header = block
+            elif block["type"] == "column_list" and not cards:
+                for column in self.children(block["id"]):
+                    found = next((b for b in self.children(column["id"]) if b["type"] == "callout"), None)
+                    if found:
+                        cards.append(found)
+        return header, cards
 
     def update_callout(self, block_id, rich_text):
         self.call("PATCH", f"/blocks/{block_id}", {"callout": {"rich_text": rich_text}})
@@ -185,7 +197,59 @@ def fmt(n):
     return f"{n:,}" if isinstance(n, (int, float)) else "–"
 
 
+def card(big, small):
+    """A stat card: a bold value on the first line, a gray caption below."""
+    return [
+        {"text": {"content": big}, "annotations": {"bold": True}},
+        {"text": {"content": "\n" + small}, "annotations": {"color": "gray"}},
+    ]
+
+
+def match_stats(matches):
+    real = [m for m in matches if get_select(m, "Result") in ("Win", "Loss")]
+    wins = sum(1 for m in real if get_select(m, "Result") == "Win")
+    avg = sum(get_num(m, "Change") or 0 for m in real) / len(real) if real else 0
+    return len(real), wins, len(real) - wins, avg
+
+
+def build_header(cfg, season, now):
+    tz = ZoneInfo(cfg["timezone"])
+    return [
+        {"text": {"content": cfg["player"]}, "annotations": {"bold": True}},
+        {"text": {"content": f"  ·  Season {season_number(season) or season}  ·  "}},
+        {"text": {"content": "Updated " + now.astimezone(tz).strftime("%d %b, %H:%M")},
+         "annotations": {"color": "gray"}},
+    ]
+
+
+def build_cards(me, cutoff, matches):
+    if me:
+        change = me.get("change") or 0
+        trend = f"▲{change}" if change > 0 else f"▼{abs(change)}" if change < 0 else "±0"
+        rank_card = card(f"#{fmt(me['rank'])}", f"Rank  ·  24h {trend}")
+        score_card = card(f"{fmt(me['rankScore'])} RS", me.get("league", ""))
+    else:
+        rank_card = card("Unranked", "Not in the top 10,000")
+        score_card = card("– RS", "Back on the board to track")
+
+    if cutoff is None:
+        ruby_card = card("–", "Ruby cutoff unavailable")
+    elif me and me["rankScore"] >= cutoff:
+        ruby_card = card("In Ruby 💎", f"{fmt(me['rankScore'] - cutoff)} RS above #500")
+    elif me:
+        ruby_card = card(f"{fmt(cutoff - me['rankScore'])} RS to Ruby", f"Cutoff #500: {fmt(cutoff)} RS")
+    else:
+        ruby_card = card(f"{fmt(cutoff)} RS", "Ruby cutoff (#500)")
+
+    count, wins, losses, avg = match_stats(matches)
+    word = "match" if count == 1 else "matches"
+    match_card = card(f"{count} {word}",
+                      f"{wins}W {losses}L  ·  avg {avg:+.0f} RS" if count else "0W 0L  ·  this season")
+    return [rank_card, score_card, ruby_card, match_card]
+
+
 def build_summary(cfg, season, me, cutoff, matches, now):
+    """Single-box summary, used only if the page has no stat cards."""
     tz = ZoneInfo(cfg["timezone"])
     lines = []
 
@@ -296,14 +360,19 @@ def run(cfg, notion, now=None):
         notion.create_row(ruby_ds, props)
         print("Saved a Ruby cutoff snapshot.")
 
-    # 3. Summary box
+    # 3. Header and stat cards
     season_matches = notion.query_all(matches_ds, {"filter": season_filter})
-    callout = notion.first_callout(cfg["notion_page_id"])
-    if callout:
-        notion.update_callout(callout["id"], build_summary(cfg, season, me, cutoff, season_matches, now))
-        print("Summary updated.")
+    header, cards = notion.summary_blocks(cfg["notion_page_id"])
+    if header and len(cards) >= 4:
+        notion.update_callout(header["id"], build_header(cfg, season, now))
+        for block, text in zip(cards, build_cards(me, cutoff, season_matches)):
+            notion.update_callout(block["id"], text)
+        print("Header and stat cards updated.")
+    elif header:
+        notion.update_callout(header["id"], build_summary(cfg, season, me, cutoff, season_matches, now))
+        print("Summary box updated (no stat cards found).")
     else:
-        print("Warning: no callout found at the top of the page; summary not updated.")
+        print("Warning: no callout found on the page; summary not updated.")
 
 
 def main():

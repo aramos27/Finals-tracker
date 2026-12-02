@@ -52,11 +52,14 @@ class FakeNotion:
     def create_row(self, ds, props):
         self.rows[ds].append(self._wrap(copy.deepcopy(props)))
 
-    def first_callout(self, page_id):
-        return {"id": "callout"}
+    def summary_blocks(self, page_id):
+        return {"id": "header"}, [{"id": f"card{i}"} for i in range(4)]
 
     def update_callout(self, block_id, rich_text):
-        self.callout_text = "".join(t["text"]["content"] for t in rich_text)
+        text = "".join(t["text"]["content"] for t in rich_text)
+        self.blocks = getattr(self, "blocks", {})
+        self.blocks[block_id] = text
+        self.callout_text = " | ".join(self.blocks.get(k, "") for k in ["header", "card0", "card1", "card2", "card3"])
 
 
 def test():
@@ -82,12 +85,12 @@ def test():
     assert notion.rows["R"][0]["properties"]["Cutoff"]["number"] == cutoff
     assert notion.rows["R"][0]["properties"]["Gap"]["number"] == cutoff - 45000
     print("\n--- summary ---\n" + notion.callout_text)
-    assert "2 matches" in notion.callout_text and "1W 1L" in notion.callout_text
+    assert "2 matches" in notion.callout_text and "1W 1L" in notion.callout_text and "9,900 RS to Ruby" in notion.callout_text
 
     # player drops out of the top 10,000
     boards["s12"] = [e for e in make_board(45100) if not e["name"].startswith("Pancho")]
     tracker.run(CFG, notion, now=t0 + timedelta(minutes=80))
-    assert len(notion.rows["M"]) == 3 and "not in the top 10,000" in notion.callout_text
+    assert len(notion.rows["M"]) == 3 and "Not in the top 10,000" in notion.callout_text
 
     # new season appears -> picked up automatically with a fresh baseline
     boards["s13"] = make_board(10000)
