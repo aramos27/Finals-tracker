@@ -109,8 +109,11 @@ class Notion:
                         cards.append(found)
         return header, cards
 
-    def update_callout(self, block_id, rich_text):
-        self.call("PATCH", f"/blocks/{block_id}", {"callout": {"rich_text": rich_text}})
+    def update_callout(self, block_id, rich_text, icon_url=None):
+        callout = {"rich_text": rich_text}
+        if icon_url:
+            callout["icon"] = {"type": "external", "external": {"url": icon_url}}
+        self.call("PATCH", f"/blocks/{block_id}", {"callout": callout})
 
 
 # ------------------------------------------------------- Notion property helpers
@@ -201,6 +204,18 @@ def fmt(n):
     return f"{n:,}" if isinstance(n, (int, float)) else "–"
 
 
+LEAGUE_IMAGES = ("https://raw.githubusercontent.com/leonlarsson/"
+                 "the-finals-leaderboard/main/public/images/leagues/")
+RUBY_IMAGE = LEAGUE_IMAGES + "ruby.png"
+
+
+def league_image(league):
+    """'Diamond 2' -> .../diamond-2.png, 'Ruby' -> .../ruby.png"""
+    if not league:
+        return None
+    return LEAGUE_IMAGES + league.strip().lower().replace(" ", "-") + ".png"
+
+
 def card(big, small):
     """A stat card: a bold value on the first line, a gray caption below."""
     return [
@@ -249,7 +264,9 @@ def build_cards(me, cutoff, matches):
     word = "match" if count == 1 else "matches"
     match_card = card(f"{count} {word}",
                       f"{wins}W {losses}L  ·  avg {avg:+.0f} RS" if count else "0W 0L  ·  this season")
-    return [rank_card, score_card, ruby_card, match_card]
+    league_icon = league_image(me.get("league")) if me else None
+    # (rich text, icon URL or None to keep the current icon) per card
+    return [(rank_card, None), (score_card, league_icon), (ruby_card, RUBY_IMAGE), (match_card, None)]
 
 
 def build_summary(cfg, season, me, cutoff, matches, now):
@@ -394,8 +411,8 @@ def run(cfg, notion, now=None):
     header, cards = notion.summary_blocks(cfg["notion_page_id"])
     if header and len(cards) >= 4:
         notion.update_callout(header["id"], build_header(cfg, season, now))
-        for block, text in zip(cards, build_cards(me, cutoff, season_matches)):
-            notion.update_callout(block["id"], text)
+        for block, (text, icon) in zip(cards, build_cards(me, cutoff, season_matches)):
+            notion.update_callout(block["id"], text, icon)
         print("Header and stat cards updated.")
     elif header:
         notion.update_callout(header["id"], build_summary(cfg, season, me, cutoff, season_matches, now))

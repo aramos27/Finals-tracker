@@ -66,7 +66,10 @@ class FakeNotion:
     def summary_blocks(self, page_id):
         return {"id": "header"}, [{"id": f"card{i}"} for i in range(4)]
 
-    def update_callout(self, block_id, rich_text):
+    def update_callout(self, block_id, rich_text, icon_url=None):
+        self.icons = getattr(self, "icons", {})
+        if icon_url:
+            self.icons[block_id] = icon_url
         text = "".join(t["text"]["content"] for t in rich_text)
         self.blocks = getattr(self, "blocks", {})
         self.blocks[block_id] = text
@@ -98,6 +101,7 @@ def test():
     print("\n--- summary ---\n" + notion.callout_text)
     assert "2 matches" in notion.callout_text and "1W 1L" in notion.callout_text and "9,900 RS to Ruby" in notion.callout_text
 
+    assert notion.icons["card1"].endswith("/diamond-2.png") and notion.icons["card2"].endswith("/ruby.png"), notion.icons
     # player drops out of the top 10,000
     boards["s12"] = [e for e in make_board(45100) if not e["name"].startswith("Pancho")]
     tracker.run(CFG, notion, now=t0 + timedelta(minutes=80))
