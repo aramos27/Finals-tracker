@@ -6,7 +6,8 @@ Runs on GitHub Actions every ~10 minutes. Each run:
   3. compares the player's score with the last row in the Notion "Matches"
      database and logs a match if it changed
   4. saves a Ruby cutoff snapshot about once an hour
-  5. rewrites the summary box at the top of the Notion page
+  5. overwrites today's row in "Daily" (end-of-day position once the day ends)
+  6. rewrites the header and stat cards at the top of the Notion page
 
 Only uses the Python standard library, so there is nothing to install.
 Needs one secret: NOTION_TOKEN. Everything else lives in config.json.
@@ -85,6 +86,9 @@ class Notion:
             "parent": {"type": "data_source_id", "data_source_id": data_source_id},
             "properties": properties,
         })
+
+    def update_row(self, page_id, properties):
+        return self.call("PATCH", f"/pages/{page_id}", {"properties": properties})
 
     def children(self, block_id):
         return self.call("GET", f"/blocks/{block_id}/children?page_size=100")["results"]
@@ -360,7 +364,32 @@ def run(cfg, notion, now=None):
         notion.create_row(ruby_ds, props)
         print("Saved a Ruby cutoff snapshot.")
 
-    # 3. Header and stat cards
+    # 3. Daily row: today's row is overwritten on every run, so once the day
+    #    is over it keeps the last value written (the end-of-day position).
+    daily_ds = cfg.get("daily_data_source_id")
+    if daily_ds:
+        tz = ZoneInfo(cfg["timezone"])
+        today = now.astimezone(tz).date()
+        existing = notion.query(daily_ds, {
+            "filter": {"property": "Date", "date": {"equals": today.isoformat()}},
+            "page_size": 1,
+        })["results"]
+        props = {"Last update": p_date(now), "Season": p_select(season)}
+        if cutoff is not None:
+            props["Cutoff"] = p_num(cutoff)
+        if me:
+            props.update({"Rank": p_num(me["rank"]), "Score": p_num(me["rankScore"]),
+                          "League": p_text(me.get("league", ""))})
+        if existing:
+            notion.update_row(existing[0]["id"], props)
+        else:
+            notion.create_row(daily_ds, {
+                **props, "Day": p_title(today.strftime("%a %d %b")),
+                "Date": {"date": {"start": today.isoformat()}},
+            })
+        print(f"Daily row for {today} updated.")
+
+    # 4. Header and stat cards
     season_matches = notion.query_all(matches_ds, {"filter": season_filter})
     header, cards = notion.summary_blocks(cfg["notion_page_id"])
     if header and len(cards) >= 4:
