@@ -2,7 +2,7 @@ name: Track THE FINALS
 
 on:
   schedule:
-    - cron: "*/10 * * * *"   # every 10 minutes (UTC); GitHub may start runs a few minutes late
+    - cron: "3-59/10 * * * *"   # every 10 minutes at :03, :13, :23 ... (UTC); off the busy :00 slots
   workflow_dispatch:          # adds a "Run workflow" button for manual runs
 
 # Never run two copies at once, so a match can't be counted twice
